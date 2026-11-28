@@ -14,7 +14,7 @@ import { mergeAccountState } from './game/accountState'
 import type { AccountState } from './game/accountState'
 import { readPlayerStats, recordGameResult, savePlayerStats } from './game/stats'
 import type { PlayerStats } from './game/stats'
-import { readCollection, recordCorrectGuess, saveCollection } from './game/collection'
+import { readCollection, recordCorrectGuesses, saveCollection } from './game/collection'
 import type { CollectedCard } from './game/collection'
 
 interface GraphData {
@@ -513,7 +513,11 @@ export default function App() {
       return
     }
     try {
-      const updatedCollection = recordCorrectGuess(window.localStorage, entity, earnedQuality)
+      const updatedCollection = recordCorrectGuesses(
+        window.localStorage,
+        [puzzle.start, puzzle.target],
+        earnedQuality,
+      )
       setCollection(updatedCollection)
       setCollectionError('')
       syncAccountState({ stats: playerStats, collection: updatedCollection })

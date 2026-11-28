@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readCollection, recordCorrectGuess } from './collection.js'
+import { readCollection, recordCorrectGuess, recordCorrectGuesses } from './collection.js'
 import type { CatalogEntity } from '../api/types.js'
 
 function createStorage(): Storage {
@@ -41,6 +41,23 @@ describe('local player collection', () => {
       lastGuessedAt: '2026-01-03T00:00:00.000Z',
       bestDifficulty: 'bronze',
     })
+    expect(readCollection(storage)).toEqual(collection)
+  })
+
+  it('records both puzzle endpoints together as collected cards', () => {
+    const storage = createStorage()
+    const start = entity('movie', 'start')
+    const target = entity('actor', 'target')
+    const guessedAt = '2026-01-03T00:00:00.000Z'
+
+    const collection = recordCorrectGuesses(storage, [start, target], 'silver', guessedAt)
+
+    expect(collection).toHaveLength(2)
+    expect(collection.map((card) => card.entity)).toEqual([start, target])
+    expect(collection).toMatchObject([
+      { correctGuesses: 1, bestDifficulty: 'silver', firstGuessedAt: guessedAt, lastGuessedAt: guessedAt },
+      { correctGuesses: 1, bestDifficulty: 'silver', firstGuessedAt: guessedAt, lastGuessedAt: guessedAt },
+    ])
     expect(readCollection(storage)).toEqual(collection)
   })
 

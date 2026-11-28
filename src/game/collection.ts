@@ -41,28 +41,44 @@ export function recordCorrectGuess(
   difficulty: CardQuality,
   guessedAt = new Date().toISOString(),
 ): CollectedCard[] {
-  const collection = readCollection(storage)
-  const cardIndex = collection.findIndex((card) =>
-    card.entity.kind === entity.kind && card.entity.id === entity.id,
-  )
+  return recordCorrectGuesses(storage, [entity], difficulty, guessedAt)
+}
 
+export function recordCorrectGuesses(
+  storage: Storage,
+  entities: CatalogEntity[],
+  difficulty: CardQuality,
+  guessedAt = new Date().toISOString(),
+): CollectedCard[] {
+  const collection = readCollection(storage)
   const updated = [...collection]
-  if (cardIndex === -1) {
-    updated.push({
-      entity,
-      correctGuesses: 1,
-      firstGuessedAt: guessedAt,
-      lastGuessedAt: guessedAt,
-      bestDifficulty: difficulty,
-    })
-  } else {
-    const previous = updated[cardIndex]
-    updated[cardIndex] = {
-      ...previous,
-      entity,
-      correctGuesses: previous.correctGuesses + 1,
-      lastGuessedAt: guessedAt,
-      bestDifficulty: getHigherDifficulty(previous.bestDifficulty, difficulty),
+  const processed = new Set<string>()
+
+  for (const entity of entities) {
+    const key = `${entity.kind}:${entity.id}`
+    if (processed.has(key)) continue
+    processed.add(key)
+
+    const cardIndex = updated.findIndex((card) =>
+      card.entity.kind === entity.kind && card.entity.id === entity.id,
+    )
+    if (cardIndex === -1) {
+      updated.push({
+        entity,
+        correctGuesses: 1,
+        firstGuessedAt: guessedAt,
+        lastGuessedAt: guessedAt,
+        bestDifficulty: difficulty,
+      })
+    } else {
+      const previous = updated[cardIndex]
+      updated[cardIndex] = {
+        ...previous,
+        entity,
+        correctGuesses: previous.correctGuesses + 1,
+        lastGuessedAt: guessedAt,
+        bestDifficulty: getHigherDifficulty(previous.bestDifficulty, difficulty),
+      }
     }
   }
 
