@@ -153,6 +153,7 @@ export default function App() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [filter, setFilter] = useState('')
+  const [debouncedFilter, setDebouncedFilter] = useState('')
   const [tvCast, setTvCast] = useState<CatalogEntity[]>([])
   const [tvCastLoading, setTvCastLoading] = useState(false)
   const [tvCastError, setTvCastError] = useState('')
@@ -180,6 +181,7 @@ export default function App() {
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>('all')
   const [collectionTierFilter, setCollectionTierFilter] = useState<CollectionTierFilter>('all')
   const [collectionSearch, setCollectionSearch] = useState('')
+  const [debouncedCollectionSearch, setDebouncedCollectionSearch] = useState('')
   const [collectionError, setCollectionError] = useState('')
   const [selectedCard, setSelectedCard] = useState<CardDetailsTarget | null>(null)
   const [selectedCardDetails, setSelectedCardDetails] = useState<CatalogEntity | null>(null)
@@ -192,6 +194,8 @@ export default function App() {
   const selectedCardRequest = useRef(0)
   const completedPuzzleId = useRef<string | null>(null)
   const initialLoadStarted = useRef(false)
+  const preloadedPuzzle = useRef<Promise<Puzzle> | null>(null)
+  const preloadTimer = useRef<number | null>(null)
   const accountSyncQueue = useRef<Promise<void>>(Promise.resolve())
 
   const syncAccountState = useCallback((state: AccountState) => {
@@ -235,13 +239,22 @@ export default function App() {
   const puzzleDifficulty = puzzle ? getDifficultyTier(shortestSteps) : null
   const rewardStepLimit = puzzle ? getRewardStepLimit(shortestSteps) : null
   const visibleCollection = useMemo(() => {
-    const query = collectionSearch.trim().toLocaleLowerCase()
+    const query = debouncedCollectionSearch.trim().toLocaleLowerCase()
     return collection
       .filter((card) => collectionFilter === 'all' || card.entity.kind === collectionFilter)
       .filter((card) => collectionTierFilter === 'all' || card.bestDifficulty === collectionTierFilter)
       .filter((card) => !query || card.entity.name.toLocaleLowerCase().includes(query))
       .sort((a, b) => b.lastGuessedAt.localeCompare(a.lastGuessedAt))
-  }, [collection, collectionFilter, collectionTierFilter, collectionSearch])
+  }, [collection, collectionFilter, collectionTierFilter, debouncedCollectionSearch])
+
+  const preloadNextPuzzle = useCallback(() => {
+    if (preloadedPuzzle.current) return
+    const request = getRandomPuzzle()
+    preloadedPuzzle.current = request
+    void request.finally(() => {
+      if (preloadedPuzzle.current === request) preloadedPuzzle.current = null
+    }).catch(() => undefined)
+  }, [])
 
   const startPuzzle = async () => {
     setView('game')
@@ -265,11 +278,23 @@ export default function App() {
     hintRequest.current++
     deluxeHintRequest.current++
     setFilter('')
+    setDebouncedFilter('')
     setPuzzle(null)
     setGraphData(null)
     setPath([])
     try {
-      const next = await getRandomPuzzle()
+      let next: Puzzle
+      const preloaded = preloadedPuzzle.current
+      if (preloaded) {
+        preloadedPuzzle.current = null
+        try {
+          next = await preloaded
+        } catch {
+          next = await getRandomPuzzle()
+        }
+      } else {
+        next = await getRandomPuzzle()
+      }
       setPuzzle(next)
       setGraphData(createGraphData(
         next.graph.nodes,
@@ -279,6 +304,8 @@ export default function App() {
       setStartedAt(Date.now())
       setElapsedSeconds(0)
       completedPuzzleId.current = null
+      if (preloadTimer.current !== null) window.clearTimeout(preloadTimer.current)
+      preloadTimer.current = window.setTimeout(preloadNextPuzzle, 1500)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not load a puzzle.')
     } finally {
@@ -290,6 +317,23 @@ export default function App() {
     if (initialLoadStarted.current) return
     initialLoadStarted.current = true
     void startPuzzle()
+  }, [])
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedFilter(filter), 220)
+    return () => window.clearTimeout(timeout)
+  }, [filter])
+
+  useEffect(() => {
+    const timeout = window.setTimeout(
+      () => setDebouncedCollectionSearch(collectionSearch),
+      220,
+    )
+    return () => window.clearTimeout(timeout)
+  }, [collectionSearch])
+
+  useEffect(() => () => {
+    if (preloadTimer.current !== null) window.clearTimeout(preloadTimer.current)
   }, [])
 
   useEffect(() => {
@@ -409,7 +453,7 @@ export default function App() {
       .sort((a, b) => b.popularity - a.popularity)
     : []
   const filteredConnections = (current?.kind === 'tv' ? tvCast : connectedEntities).filter((entity) =>
-    entity.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
+    entity.name.toLocaleLowerCase().includes(debouncedFilter.trim().toLocaleLowerCase()),
   )
   const connectionPageCount = Math.ceil(filteredConnections.length / TV_CAST_PAGE_SIZE)
   const visibleConnections = filteredConnections.slice(
@@ -580,21 +624,38 @@ export default function App() {
           </button>
           {accountUser ? (
             <button
-              className="nav-button account-nav-button"
+              className="nav-button account-nav-button account-profile-button"
               onClick={() => void signOut()}
               disabled={accountLoading}
-              title={`Signed in as ${accountUser.email ?? accountUser.name ?? 'Google user'}`}
+              aria-label={`Sign out ${accountUser.name ?? accountUser.email ?? 'Google user'}`}
+              title={`Sign out ${accountUser.name ?? accountUser.email ?? 'Google user'}`}
             >
-              Sign out
+              <span className="account-avatar" aria-hidden="true">
+                {accountUser.picture && (
+                  <img
+                    className="account-avatar-image"
+                    src={accountUser.picture}
+                    alt=""
+                    onError={(event) => { event.currentTarget.hidden = true }}
+                  />
+                )}
+                <span className="account-avatar-fallback">
+                  {(accountUser.name?.trim().charAt(0) || accountUser.email?.charAt(0) || 'G').toUpperCase()}
+                </span>
+              </span>
             </button>
           ) : (
             <button
-              className="nav-button account-nav-button"
+              className="nav-button account-nav-button account-profile-button"
               onClick={() => window.location.assign('/auth/google')}
               disabled={!accountConfigured || accountLoading}
+              aria-label={accountLoading ? 'Checking account status' : 'Sign in with Google'}
               title={accountConfigured ? 'Sign in with Google to sync your collection' : 'Google sign-in is not configured'}
             >
-              {accountLoading ? 'Checking…' : accountConfigured ? 'Sign in' : 'Account'}
+              <svg className="account-login-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="9" cy="7.5" r="3" />
+                <path d="M3.5 20c.5-3.4 2.4-5.3 5.5-5.3s5 1.9 5.5 5.3M16 12h5m-2.5-2.5L21 12l-2.5 2.5" />
+              </svg>
             </button>
           )}
         </nav>

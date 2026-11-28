@@ -45,6 +45,12 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 .nav-button.active .icon { color: var(--gold); }
 .nav-button:disabled { opacity: .5; cursor: wait; }
 .account-nav-button { white-space: nowrap; }
+.site-nav .account-profile-button { position: relative; width: 40px; height: 40px; min-height: 40px; flex: 0 0 40px; padding: 2px; border: 1px solid rgba(164,157,224,.26); border-radius: 50%; background: rgba(255,255,255,.06); }
+.site-nav .account-profile-button:hover:not(:disabled) { border-color: var(--gold); background: rgba(255,255,255,.1); }
+.account-avatar { position: relative; width: 34px; height: 34px; flex: 0 0 34px; overflow: hidden; border-radius: 50%; background: linear-gradient(145deg, #393d5c, #181b33); }
+.account-avatar-image { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 50%; object-fit: cover; }
+.account-avatar-fallback { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; color: #ffda84; font-size: 15px; font-weight: 700; }
+.account-login-icon { width: 23px; height: 23px; color: #c8caff; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .game-page { width: min(1190px, calc(100% - 60px)); margin: 17px auto 0; }
 .account-status { margin: 0 0 12px; color: #edacb1; font-size: 10px; }
 .collection-storage-error { margin: 0 0 12px; color: #edacb1; font-size: 10px; }
