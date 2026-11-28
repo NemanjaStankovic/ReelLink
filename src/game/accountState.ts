@@ -1,5 +1,5 @@
 import type { CollectedCard } from './collection.js'
-import { getHigherDifficulty } from './difficulty.js'
+import { getHigherDifficulty, normalizeCardQuality } from './difficulty.js'
 import type { PlayerStats } from './stats.js'
 
 export interface AccountState {
@@ -23,7 +23,11 @@ export function mergeAccountState(local: AccountState, account: AccountState): A
   }
 
   const cards = new Map<string, CollectedCard>()
-  for (const card of [...local.collection, ...account.collection]) {
+  for (const storedCard of [...local.collection, ...account.collection]) {
+    const card = {
+      ...storedCard,
+      bestDifficulty: normalizeCardQuality(storedCard.bestDifficulty),
+    }
     const key = `${card.entity.kind}:${card.entity.id}`
     const previous = cards.get(key)
     if (!previous) {

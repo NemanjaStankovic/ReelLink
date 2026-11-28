@@ -3,6 +3,12 @@ export const DIFFICULTY_TIERS = ['bronze', 'silver', 'gold'] as const
 export type DifficultyTier = typeof DIFFICULTY_TIERS[number]
 export type CardQuality = DifficultyTier | 'unranked'
 
+export function normalizeCardQuality(value: unknown): CardQuality {
+  return value === 'bronze' || value === 'silver' || value === 'gold' || value === 'unranked'
+    ? value
+    : 'bronze'
+}
+
 const rewardStepOverages: Record<DifficultyTier, number> = {
   bronze: 0,
   silver: 4,

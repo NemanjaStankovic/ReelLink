@@ -115,4 +115,28 @@ describe('account state merging', () => {
       bestDifficulty: 'gold',
     })
   })
+
+  it('defaults legacy account cards without a difficulty to bronze', () => {
+    const film = entity('movie', '1')
+    const local = state({
+      collection: [{
+        entity: film,
+        correctGuesses: 1,
+        firstGuessedAt: '2026-01-01',
+        lastGuessedAt: '2026-01-01',
+        bestDifficulty: 'bronze',
+      }],
+    })
+    const legacyAccount = {
+      ...state(),
+      collection: [{
+        entity: film,
+        correctGuesses: 2,
+        firstGuessedAt: '2026-01-02',
+        lastGuessedAt: '2026-01-02',
+      }],
+    } as unknown as AccountState
+
+    expect(mergeAccountState(local, legacyAccount).collection[0].bestDifficulty).toBe('bronze')
+  })
 })

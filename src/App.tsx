@@ -44,6 +44,39 @@ const formatTime = (seconds: number) => {
 const entityKindLabel = (kind: CatalogEntity['kind']) =>
   kind === 'movie' ? 'Movie' : kind === 'tv' ? 'TV Series' : 'Actor'
 const cardQualityLabel = (quality: CardQuality) => quality === 'unranked' ? 'B&W' : quality.toUpperCase()
+const TUTORIAL_STORAGE_KEY = 'reellink.tutorial-seen.v1'
+const TUTORIAL_STEPS = [
+  {
+    title: 'Your goal',
+    body: 'Connect the starting movie, TV series, or actor to your goal by following real cast and film credits.',
+    target: 'goal',
+  },
+  {
+    title: 'Follow the credits',
+    body: 'From a movie or TV series, choose an actor in its cast. From an actor, choose a movie or TV series they appeared in. Each direct connection is one step.',
+    target: 'connections',
+  },
+  {
+    title: 'Build your path',
+    body: 'Your latest choice becomes your current connection. Click an earlier item in your path to go back.',
+    target: 'path',
+  },
+  {
+    title: 'Reach the goal',
+    body: 'The Steps box tracks your progress and the limit. Use a hint if you get stuck - hints do not add a step.',
+    target: 'steps',
+  },
+  {
+    title: 'Earn your medal',
+    body: 'Your collected cards live here. Finish within the step limit to earn the displayed medal; go over it and the card will be black and white.',
+    target: 'collection',
+  },
+]
+
+interface TutorialLayout {
+  spotlight: { left: number; top: number; width: number; height: number }
+  panel: { left: number; top: number }
+}
 
 type IconName = 'dice' | 'collection' | 'timer' | 'steps' | 'trophy' | 'bulb' | 'search' | 'clapper' | 'arrow'
 
@@ -147,6 +180,11 @@ interface CardDetailsTarget {
 
 export default function App() {
   const [view, setView] = useState<'game' | 'collection'>('game')
+  const [tutorialOpen, setTutorialOpen] = useState(
+    () => window.localStorage.getItem(TUTORIAL_STORAGE_KEY) !== 'true',
+  )
+  const [tutorialStep, setTutorialStep] = useState(0)
+  const [tutorialLayout, setTutorialLayout] = useState<TutorialLayout | null>(null)
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null)
   const [graphData, setGraphData] = useState<GraphData | null>(null)
   const [path, setPath] = useState<CatalogEntity[]>([])
@@ -192,6 +230,7 @@ export default function App() {
   const hintRequest = useRef(0)
   const deluxeHintRequest = useRef(0)
   const selectedCardRequest = useRef(0)
+  const tutorialPanelRef = useRef<HTMLElement | null>(null)
   const completedPuzzleId = useRef<string | null>(null)
   const initialLoadStarted = useRef(false)
   const preloadedPuzzle = useRef<Promise<Puzzle> | null>(null)
@@ -231,13 +270,14 @@ export default function App() {
   const current = path.at(-1)
   const isComplete = Boolean(puzzle && current && entityKey(current) === entityKey(puzzle.target))
   const completionModalOpen = isComplete && !completionDismissed
-  const anyModalOpen = completionModalOpen || deluxeHintOpen || selectedCard !== null
+  const bodyScrollLocked = completionModalOpen || deluxeHintOpen || selectedCard !== null
   const bestPath = puzzle && gameGraph
     ? findShortestPath(gameGraph, entityKey(puzzle.start), entityKey(puzzle.target))
     : null
   const shortestSteps = bestPath?.steps ?? puzzle?.shortestSteps ?? 0
-  const puzzleDifficulty = puzzle ? getDifficultyTier(shortestSteps) : null
-  const rewardStepLimit = puzzle ? getRewardStepLimit(shortestSteps) : null
+  // Keep the puzzle's tier stable when newly discovered connections reveal a shorter route.
+  const puzzleDifficulty = puzzle ? getDifficultyTier(puzzle.shortestSteps) : null
+  const rewardStepLimit = puzzle ? getRewardStepLimit(puzzle.shortestSteps) : null
   const visibleCollection = useMemo(() => {
     const query = debouncedCollectionSearch.trim().toLocaleLowerCase()
     return collection
@@ -467,7 +507,7 @@ export default function App() {
     setPath((previous) => [...previous, entity])
     setFilter('')
     if (!puzzle || entityKey(entity) !== entityKey(puzzle.target)) return
-    const earnedQuality = getEarnedCardQuality(shortestSteps, path.length)
+    const earnedQuality = getEarnedCardQuality(puzzle.shortestSteps, path.length)
     if (!earnedQuality) {
       setCollectionError('Could not save your collection: this puzzle has no supported difficulty tier.')
       return
@@ -507,6 +547,17 @@ export default function App() {
   const closeCollectedCard = () => {
     selectedCardRequest.current++
     setSelectedCard(null)
+  }
+
+  const closeTutorial = () => {
+    window.localStorage.setItem(TUTORIAL_STORAGE_KEY, 'true')
+    setTutorialOpen(false)
+  }
+
+  const openTutorial = () => {
+    setView('game')
+    setTutorialStep(0)
+    setTutorialOpen(true)
   }
 
   const signOut = async () => {
@@ -578,6 +629,95 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!tutorialOpen) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeTutorial()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [tutorialOpen])
+
+  useEffect(() => {
+    if (!tutorialOpen) {
+      setTutorialLayout(null)
+      return
+    }
+
+    const target = document.querySelector<HTMLElement>(
+      `[data-tutorial-target="${TUTORIAL_STEPS[tutorialStep].target}"]`,
+    )
+    const panel = tutorialPanelRef.current
+    if (!target || !panel) {
+      setTutorialLayout(null)
+      return
+    }
+
+    const initialTargetRect = target.getBoundingClientRect()
+    if (
+      initialTargetRect.top < 48
+      || initialTargetRect.bottom > window.innerHeight - 48
+      || window.innerHeight - initialTargetRect.bottom < 290
+    ) {
+      target.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'smooth' })
+    }
+
+    const updateLayout = () => {
+      const targetRect = target.getBoundingClientRect()
+      const panelRect = panel.getBoundingClientRect()
+      const targetCenterX = targetRect.left + targetRect.width / 2
+      const panelWidth = panelRect.width
+      const panelHeight = panelRect.height
+      const margin = 16
+      const gap = window.innerHeight <= 520 ? 24 : 20
+      const roomBelow = window.innerHeight - targetRect.bottom - gap - margin
+      if (
+        window.innerHeight <= 520
+        && roomBelow < panelHeight
+        && targetRect.top > margin
+        && targetRect.top < panelHeight + gap + margin - 2
+        && window.scrollY > 0
+      ) {
+        window.scrollBy({
+          top: targetRect.top - panelHeight - gap - margin,
+          behavior: 'smooth',
+        })
+        return
+      }
+      const panelLeft = Math.max(
+        margin,
+        Math.min(targetCenterX - panelWidth / 2, window.innerWidth - panelWidth - margin),
+      )
+      const roomAbove = targetRect.top - gap - margin
+      const panelTop = Math.max(
+        margin,
+        Math.min(
+          roomBelow >= panelHeight || roomBelow >= roomAbove
+            ? targetRect.bottom + gap
+            : targetRect.top - panelHeight - gap,
+          window.innerHeight - panelHeight - margin,
+        ),
+      )
+      setTutorialLayout({
+        spotlight: {
+          left: targetRect.left - 8,
+          top: targetRect.top - 8,
+          width: targetRect.width + 16,
+          height: targetRect.height + 16,
+        },
+        panel: { left: panelLeft, top: panelTop },
+      })
+    }
+
+    updateLayout()
+    window.addEventListener('resize', updateLayout)
+    window.addEventListener('scroll', updateLayout, true)
+    return () => {
+      window.removeEventListener('resize', updateLayout)
+      window.removeEventListener('scroll', updateLayout, true)
+    }
+  }, [loadingConnections, loadingPuzzle, tutorialOpen, tutorialStep, tvCastLoading, view])
+
+  useEffect(() => {
     if (!deluxeHintOpen) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setDeluxeHintOpen(false)
@@ -596,7 +736,7 @@ export default function App() {
   }, [selectedCard])
 
   useEffect(() => {
-    if (!anyModalOpen) return
+    if (!bodyScrollLocked) return
     const bodyOverflow = document.body.style.overflow
     const documentOverflow = document.documentElement.style.overflow
     document.body.style.overflow = 'hidden'
@@ -605,7 +745,7 @@ export default function App() {
       document.body.style.overflow = bodyOverflow
       document.documentElement.style.overflow = documentOverflow
     }
-  }, [anyModalOpen])
+  }, [bodyScrollLocked])
 
   return (
     <div className="app-shell">
@@ -619,8 +759,12 @@ export default function App() {
           <button className={`nav-button ${view === 'game' ? 'active' : ''}`} onClick={() => void startPuzzle()} disabled={loadingPuzzle}>
             <Icon name="dice" /><span>Random puzzle</span>
           </button>
-          <button className={`nav-button ${view === 'collection' ? 'active' : ''}`} onClick={() => setView('collection')}>
+          <button className={`nav-button ${view === 'collection' ? 'active' : ''}`} onClick={() => setView('collection')} data-tutorial-target="collection">
             <Icon name="collection" /><span>Collection</span>
+          </button>
+          <button className="nav-button help-nav-button" onClick={openTutorial} aria-label="How to play">
+            <span className="help-nav-mark" aria-hidden="true">?</span>
+            <span className="help-nav-label">How to play</span>
           </button>
           {accountUser ? (
             <button
@@ -812,7 +956,7 @@ export default function App() {
                   <span className="poster-label">STARTING POINT</span>
                 </div>
                 <span className="hero-arrow" aria-hidden="true"><Icon name="arrow" /></span>
-                <div className="goal-copy">
+                <div className="goal-copy" data-tutorial-target="goal">
                   <span className="goal-badge">YOUR GOAL</span>
                   <h1>Reach <strong>{puzzle.target.name}</strong></h1>
                   <div className="goal-divider" />
@@ -834,7 +978,7 @@ export default function App() {
                 <div className="score-heading"><Icon name="timer" /><span>Time</span></div>
                 <strong className="timer-value">{formatTime(elapsedSeconds)}</strong>
               </section>
-              <section className="score-card steps-card">
+              <section className="score-card steps-card" data-tutorial-target="steps">
                 <div className="score-heading"><Icon name="steps" /><span>Steps</span></div>
                 <strong className="steps-value">{path.length - 1}<span> / {rewardStepLimit ?? '—'}</span></strong>
                 <small className="steps-reward-note">
@@ -925,7 +1069,7 @@ export default function App() {
                 </label>
               </div>
 
-              <div className="route-history" aria-label="Current path">
+              <div className="route-history" aria-label="Current path" data-tutorial-target="path">
                 <span className="route-label">YOUR PATH</span>
                 <div className="route-chips">
                   {path.map((entity, index) => (
@@ -946,7 +1090,7 @@ export default function App() {
               </div>
 
               {connectionError && <p className="inline-error" role="status">{connectionError} Showing known connections.</p>}
-              <div className="connection-grid">
+              <div className="connection-grid" data-tutorial-target="connections">
                 {current.kind === 'tv' && tvCastError ? (
                   <div className="cast-load-error" role="status">
                     <p>{tvCastError}</p>
@@ -1042,6 +1186,86 @@ export default function App() {
             >
               View destination details <span>↗</span>
             </button>
+          </section>
+        </div>
+      )}
+      {tutorialOpen && (
+        <div className={`modal-backdrop tutorial-backdrop${tutorialLayout ? ' has-spotlight' : ''}`}>
+          {tutorialLayout && (
+            <>
+              <div
+                className="tutorial-spotlight"
+                style={{
+                  left: tutorialLayout.spotlight.left,
+                  top: tutorialLayout.spotlight.top,
+                  width: tutorialLayout.spotlight.width,
+                  height: tutorialLayout.spotlight.height,
+                }}
+              />
+            </>
+          )}
+          <section
+            ref={tutorialPanelRef}
+            className="tutorial-modal"
+            style={tutorialLayout
+              ? { left: tutorialLayout.panel.left, top: tutorialLayout.panel.top }
+              : undefined}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tutorial-title"
+            aria-describedby="tutorial-copy"
+          >
+            <header className="tutorial-header">
+              <p className="tutorial-kicker">HOW TO PLAY</p>
+              <button
+                className="deluxe-hint-close"
+                onClick={closeTutorial}
+                aria-label="Close tutorial"
+                autoFocus
+              >
+                ×
+              </button>
+            </header>
+            <div
+              className="tutorial-progress"
+              role="progressbar"
+              aria-label="Tutorial progress"
+              aria-valuemin={1}
+              aria-valuemax={TUTORIAL_STEPS.length}
+              aria-valuenow={tutorialStep + 1}
+            >
+              <span style={{ width: `${((tutorialStep + 1) / TUTORIAL_STEPS.length) * 100}%` }} />
+            </div>
+            <p className="tutorial-step-count">STEP {tutorialStep + 1} OF {TUTORIAL_STEPS.length}</p>
+            <div className="tutorial-step-number" aria-hidden="true">{tutorialStep + 1}</div>
+            <div aria-live="polite">
+              <h2 id="tutorial-title">{TUTORIAL_STEPS[tutorialStep].title}</h2>
+              <p className="tutorial-copy" id="tutorial-copy">{TUTORIAL_STEPS[tutorialStep].body}</p>
+            </div>
+            <footer className="tutorial-actions">
+              {tutorialStep < TUTORIAL_STEPS.length - 1 ? (
+                <>
+                  <button className="tutorial-text-button" onClick={closeTutorial}>Skip tutorial</button>
+                  <div className="tutorial-controls">
+                    {tutorialStep > 0 && (
+                      <button className="tutorial-text-button" onClick={() => setTutorialStep((step) => step - 1)}>
+                        Back
+                      </button>
+                    )}
+                    <button className="button button-gold" onClick={() => setTutorialStep((step) => step + 1)}>
+                      Next
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <button className="tutorial-text-button" onClick={() => setTutorialStep((step) => step - 1)}>
+                    Back
+                  </button>
+                  <button className="button button-gold" onClick={closeTutorial}>Start playing</button>
+                </>
+              )}
+            </footer>
           </section>
         </div>
       )}
