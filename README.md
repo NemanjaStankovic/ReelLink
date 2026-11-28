@@ -1,6 +1,23 @@
 # ReelLink
 
-ReelLink is a responsive movie-and-actor connection game. Each valid actor/movie credit is one step; the game uses breadth-first search (BFS) to compare a completed route with the shortest route in its current credit graph.
+**Play ReelLink:** [https://reellink.onrender.com](https://reellink.onrender.com)
+
+ReelLink is a browser-based movie and actor connection game. Each puzzle asks you to connect a starting movie, TV series, or actor to a goal by following real cast and film credits. Every valid connection is one step.
+
+## What you can do
+
+- Play randomly generated puzzles using movies, TV series, and actors.
+- Search and browse playable cast and filmography connections.
+- Use hints without spending a step, and compare your route with the shortest route known from the available credits.
+- Earn Bronze, Silver, Gold, or grayscale collection cards based on your route.
+- Collect both the starting and goal cards when you finish a puzzle.
+- Play without an account using browser storage, or sign in with Google to sync your collection and stats.
+
+## Deployment
+
+The live app is deployed on Render at [reellink.onrender.com](https://reellink.onrender.com). A single Node.js/Express web service serves the production React frontend from `dist` and handles the `/api` requests to TMDB. The TMDB API key stays on the server. Google account sync uses PostgreSQL when configured.
+
+Render builds the app with `npm run build` and starts the server with `npm start`. The environment variables and Google OAuth callback settings required for account sync are listed below.
 
 ## Run locally
 
@@ -46,4 +63,4 @@ Movie, TV series, and actor details are hidden during play. After completing a p
 
 Successful TMDB responses are cached in memory for one hour, duplicate in-flight requests are coalesced, outbound concurrency is limited to three requests, and requests time out after 10 seconds. HTTP 429 responses are returned with their `Retry-After` header when TMDB provides one. The cache is process-local and is not shared across instances.
 
-Intermediate path guesses are not collected. A card keeps the puzzle's difficulty color when completed within its reward limit: Bronze requires the shortest known path, Silver allows four extra steps, and Gold allows six. Completing beyond that limit earns a grayscale card, which can later upgrade to a colored tier; a card never downgrades. The Steps panel shows the exact limit and tier for the active puzzle. Repeated destination completions increment the card's count. Existing cards without a recorded tier are treated as Bronze. Selecting a collection card loads its TMDB overview, or biography and popular mixed movie/TV acting credits. This product uses the TMDB API but is not endorsed or certified by TMDB.
+Intermediate path guesses are not collected. Finishing a puzzle adds both its starting and goal entities to the collection with the same earned quality. A card keeps the puzzle's difficulty color when completed within its reward limit: Bronze requires the shortest known path, Silver allows four extra steps, and Gold allows six. Completing beyond that limit earns a grayscale card, which can later upgrade to a colored tier; a card never downgrades. The Steps panel shows the exact limit and tier for the active puzzle. Repeated completions increment the count for both endpoint cards. Existing cards without a recorded tier are treated as Bronze. Selecting a collection card loads its TMDB overview, or biography and popular mixed movie/TV acting credits. This product uses the TMDB API but is not endorsed or certified by TMDB.
