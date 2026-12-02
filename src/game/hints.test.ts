@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { selectPuzzleHint, selectPuzzleHints } from './hints.js'
+import { buildGraph, isValidNextEntity } from './graph.js'
+import { selectPuzzleHint, selectPuzzleHintFromGraph, selectPuzzleHints } from './hints.js'
+import type { GameEntity } from './model.js'
 import type { CatalogEntity } from '../api/types.js'
 
 const movie = (id: string, popularity: number): CatalogEntity => ({
@@ -48,5 +50,44 @@ describe('selectPuzzleHint', () => {
         { kind: 'top-billed-actor', entity: { id: '5' } },
         { kind: 'top-billed-actor', entity: { id: '6' } },
       ])
+  })
+})
+
+describe('selectPuzzleHintFromGraph', () => {
+  it('only suggests credits that are selectable in the supplied graph', () => {
+    const target = actor('1', 1)
+    const connected = movie('2', 4)
+    const disconnectedButPopular = movie('3', 100)
+    const entities: GameEntity[] = [target, connected, disconnectedButPopular].map((entity) => ({
+      id: `${entity.kind}:${entity.id}`,
+      kind: entity.kind,
+      name: entity.name,
+    }))
+    const credits = [{ movieId: connected.id, actorId: target.id }]
+    const hint = selectPuzzleHintFromGraph(target, [target, connected, disconnectedButPopular], credits)
+
+    expect(hint).toMatchObject({ kind: 'popular-film', entity: { id: connected.id } })
+    expect(isValidNextEntity(
+      buildGraph(entities, credits),
+      [entities[0]],
+      `${connected.kind}:${connected.id}`,
+    )).toBe(true)
+  })
+
+  it('matches TV credits by media kind and actor credits by ID', () => {
+    const target = movie('1', 1)
+    const sameIdTv = { ...movie('1', 20), kind: 'tv' as const }
+    const connectedActor = actor('2', 2)
+
+    expect(selectPuzzleHintFromGraph(
+      target,
+      [sameIdTv, connectedActor],
+      [{ movieId: '1', actorId: '2', mediaKind: 'tv' }],
+    )).toBeNull()
+    expect(selectPuzzleHintFromGraph(
+      sameIdTv,
+      [target, sameIdTv, connectedActor],
+      [{ movieId: '1', actorId: '2', mediaKind: 'tv' }],
+    )).toMatchObject({ kind: 'top-billed-actor', entity: { id: '2' } })
   })
 })

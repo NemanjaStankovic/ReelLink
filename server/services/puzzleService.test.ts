@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildGraph, findShortestDistances, findShortestPath } from '../../src/game/graph.js'
+import { buildGraph, findShortestDistances, findShortestPath, isValidNextEntity } from '../../src/game/graph.js'
 import type { GameEntity } from '../../src/game/model.js'
 import type { CatalogEntity } from '../../src/api/types.js'
 import { PuzzleService } from './puzzleService.js'
@@ -13,6 +13,34 @@ const tv = (id: string, name: string): CatalogEntity => ({
 const actor = (id: string, name: string): CatalogEntity => ({
   id, kind: 'actor', name, year: null, imageUrl: null, description: '', popularity: 1,
 })
+
+const createValidationCatalog = (includeMinorShortcut: boolean) => {
+  const movies = [movie('0', 'Seed Film'), movie('1', 'Middle Film'), movie('2', 'Target Film')]
+  const actors = [actor('10', 'First Actor'), actor('11', 'Second Actor')]
+  const minorActor = { ...actor('12', 'Minor Actor'), popularity: 0 }
+
+  return {
+    getTrendingMovies: async () => [movies[0]],
+    getConnections: async (kind: CatalogEntity['kind'], id: string) => {
+      if (kind === 'movie') return id === '0' ? [actors[0]] : id === '1' ? [actors[1]] : []
+      if (kind === 'actor') return id === '10' ? [movies[1]] : id === '11' ? [movies[2]] : []
+      return []
+    },
+    getValidationConnections: async (kind: CatalogEntity['kind'], id: string) => {
+      if (kind === 'movie') {
+        if (id === '0') return [actors[0], minorActor]
+        if (id === '1') return [actors[0], actors[1]]
+        if (id === '2') return includeMinorShortcut ? [actors[1], minorActor] : [actors[1]]
+      }
+      if (kind === 'actor') {
+        if (id === '10') return [movies[1]]
+        if (id === '11') return [movies[2]]
+        if (id === '12') return [movies[0], ...(includeMinorShortcut ? [movies[2]] : [])]
+      }
+      return []
+    },
+  }
+}
 
 describe('PuzzleService', () => {
   it('creates a connected puzzle whose shortest distance matches its returned graph', async () => {
@@ -55,6 +83,67 @@ describe('PuzzleService', () => {
     expect(puzzle.shortestSteps).toBeGreaterThanOrEqual(2)
     expect(puzzle.shortestSteps).toBeLessThanOrEqual(9)
     expect(puzzle.start.id).not.toBe(puzzle.target.id)
+  })
+
+  it('updates shortest steps when validation discovers a shorter route', async () => {
+    const service = new PuzzleService(createValidationCatalog(true))
+    const random = vi.spyOn(Math, 'random').mockImplementationOnce(() => 0.7).mockReturnValue(0)
+
+    try {
+      const puzzle = await service.createRandomPuzzle()
+      const graph = buildGraph(
+        puzzle.graph.nodes.map((entity) => ({
+          id: `${entity.kind}:${entity.id}`,
+          kind: entity.kind,
+          name: entity.name,
+        })),
+        puzzle.graph.edges,
+      )
+
+      expect(puzzle.validationStatus).toBe('validated')
+      expect(puzzle.shortestSteps).toBe(2)
+      expect(findShortestPath(
+        graph,
+        `${puzzle.start.kind}:${puzzle.start.id}`,
+        `${puzzle.target.kind}:${puzzle.target.id}`,
+      )?.steps).toBe(puzzle.shortestSteps)
+    } finally {
+      random.mockRestore()
+    }
+  })
+
+  it('adds minor actors found in validated casts even when absent from sampled results', async () => {
+    const service = new PuzzleService(createValidationCatalog(false))
+    const random = vi.spyOn(Math, 'random').mockImplementationOnce(() => 0.7).mockReturnValue(0)
+
+    try {
+      const puzzle = await service.createRandomPuzzle()
+
+      expect(puzzle.graph.nodes).toContainEqual(expect.objectContaining({
+        id: '12',
+        kind: 'actor',
+        name: 'Minor Actor',
+      }))
+      expect(puzzle.graph.edges).toContainEqual({
+        movieId: '0',
+        actorId: '12',
+        mediaKind: 'movie',
+      })
+      const graph = buildGraph(
+        puzzle.graph.nodes.map((entity) => ({
+          id: `${entity.kind}:${entity.id}`,
+          kind: entity.kind,
+          name: entity.name,
+        })),
+        puzzle.graph.edges,
+      )
+      const seedMovie = graph.entities.get('movie:0')
+      expect(seedMovie).toBeDefined()
+      if (seedMovie) expect(isValidNextEntity(graph, [seedMovie], 'actor:12')).toBe(true)
+      expect(puzzle.shortestSteps).toBe(4)
+    } finally {
+      random.mockRestore()
+    }
   })
 
   it('expands credits enough to support a nine-transition route for Gold puzzles', async () => {

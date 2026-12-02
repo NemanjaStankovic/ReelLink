@@ -8,7 +8,7 @@ import { buildGraph, findShortestPath, isValidNextEntity } from './game/graph'
 import { getDifficultyTier, getEarnedCardQuality, getRewardStepLimit } from './game/difficulty'
 import type { CardQuality } from './game/difficulty'
 import type { Credit, GameEntity } from './game/model'
-import { selectPuzzleHint, selectPuzzleHints } from './game/hints'
+import { selectPuzzleHintFromGraph, selectPuzzleHintsFromGraph } from './game/hints'
 import type { PuzzleHint } from './game/hints'
 import { mergeAccountState } from './game/accountState'
 import type { AccountState } from './game/accountState'
@@ -227,8 +227,6 @@ export default function App() {
   const [selectedCardLoading, setSelectedCardLoading] = useState(false)
   const [selectedCardError, setSelectedCardError] = useState('')
   const connectionRequest = useRef(0)
-  const hintRequest = useRef(0)
-  const deluxeHintRequest = useRef(0)
   const selectedCardRequest = useRef(0)
   const tutorialPanelRef = useRef<HTMLElement | null>(null)
   const completedPuzzleId = useRef<string | null>(null)
@@ -315,8 +313,6 @@ export default function App() {
     setTvCastLoading(false)
     setTvCastError('')
     setConnectionPage(0)
-    hintRequest.current++
-    deluxeHintRequest.current++
     setFilter('')
     setDebouncedFilter('')
     setPuzzle(null)
@@ -591,45 +587,39 @@ export default function App() {
     setPath((previous) => previous.slice(0, index + 1))
   }
 
-  const revealHint = async () => {
+  const revealHint = () => {
     if (!puzzle || hint || hintLoading) return
-    const requestId = ++hintRequest.current
     setHintError('')
     setHintLoading(true)
-    try {
-      const { connections } = await getConnections(puzzle.target.kind, puzzle.target.id)
-      if (hintRequest.current !== requestId) return
-      const suggestion = selectPuzzleHint(puzzle.target, connections)
-      if (!suggestion) {
-        setHintError('No destination credits are available for a hint.')
-        return
-      }
+    const suggestion = graphData
+      ? selectPuzzleHintFromGraph(
+        puzzle.target,
+        [...graphData.nodes.values()],
+        [...graphData.credits.values()],
+      )
+      : null
+    if (!suggestion) {
+      setHintError('No destination credits are available for a hint.')
+    } else {
       setHint(suggestion)
-    } catch (requestError) {
-      if (hintRequest.current !== requestId) return
-      setHintError(requestError instanceof Error ? requestError.message : 'Could not load a hint.')
-    } finally {
-      if (hintRequest.current === requestId) setHintLoading(false)
     }
+    setHintLoading(false)
   }
 
-  const revealDeluxeHint = async () => {
+  const revealDeluxeHint = () => {
     setDeluxeHintOpen(true)
     if (!puzzle || deluxeHints !== null || deluxeHintLoading) return
 
-    const requestId = ++deluxeHintRequest.current
     setDeluxeHintError('')
     setDeluxeHintLoading(true)
-    try {
-      const { connections } = await getConnections(puzzle.target.kind, puzzle.target.id)
-      if (deluxeHintRequest.current !== requestId) return
-      setDeluxeHints(selectPuzzleHints(puzzle.target, connections))
-    } catch (requestError) {
-      if (deluxeHintRequest.current !== requestId) return
-      setDeluxeHintError(requestError instanceof Error ? requestError.message : 'Could not load deluxe hints.')
-    } finally {
-      if (deluxeHintRequest.current === requestId) setDeluxeHintLoading(false)
-    }
+    setDeluxeHints(graphData
+      ? selectPuzzleHintsFromGraph(
+        puzzle.target,
+        [...graphData.nodes.values()],
+        [...graphData.credits.values()],
+      )
+      : [])
+    setDeluxeHintLoading(false)
   }
 
   useEffect(() => {

@@ -197,6 +197,26 @@ export class TmdbCatalog {
     return this.getMediaCast(kind, id)
   }
 
+  async getValidationConnections(kind: EntityKind, id: string): Promise<CatalogEntity[]> {
+    if (kind === 'actor') {
+      const response = await this.tmdb.get<TmdbCombinedCredits>(`/person/${id}/combined_credits`)
+      const credits = new Map<string, TmdbCombinedCredit>()
+      for (const credit of response.cast ?? []) {
+        if (credit.media_type !== 'movie' && credit.media_type !== 'tv') continue
+        credits.set(`${credit.media_type}:${credit.id}`, credit)
+      }
+      const eligibleCredits = await Promise.all([...credits.values()].map(async (credit) => {
+        if (credit.media_type !== 'tv') return credit
+        const genres = credit.genre_ids
+          ?? (await this.tmdb.get<TmdbTv>(`/tv/${credit.id}`)).genres?.map(({ id: genreId }) => genreId)
+        return genres?.includes(TALK_TV_GENRE_ID) ? null : credit
+      }))
+      return eligibleCredits.flatMap((credit) => credit ? [combinedCreditDto(credit)] : [])
+    }
+
+    return this.getMediaCast(kind, id, true)
+  }
+
   private async getActorConnections(id: string): Promise<CatalogEntity[]> {
     const response = await this.tmdb.get<TmdbCombinedCredits>(`/person/${id}/combined_credits`)
     const unique = new Map<string, TmdbCombinedCredit>()
@@ -243,10 +263,15 @@ export class TmdbCatalog {
     return response.results.map(movieDto)
   }
 
-  private async getMediaCast(kind: 'movie' | 'tv', id: string): Promise<CatalogEntity[]> {
+  private async getMediaCast(
+    kind: 'movie' | 'tv',
+    id: string,
+    includeAllMovieCast = false,
+  ): Promise<CatalogEntity[]> {
     if (kind === 'movie') {
       const response = await this.tmdb.get<TmdbCredits>(`/movie/${id}/credits`)
-      return (response.cast ?? []).slice(0, MAX_ACTOR_CREDITS).map(personDto)
+      const cast = response.cast ?? []
+      return (includeAllMovieCast ? cast : cast.slice(0, MAX_ACTOR_CREDITS)).map(personDto)
     }
 
     const cast = await this.getTvAggregateCast(id)

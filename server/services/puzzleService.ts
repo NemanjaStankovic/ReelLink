@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { buildGraph, findShortestDistances } from '../../src/game/graph.js'
+import { buildGraph, findShortestDistances, findShortestPath } from '../../src/game/graph.js'
 import { getDifficultyTier } from '../../src/game/difficulty.js'
 import type { DifficultyTier } from '../../src/game/difficulty.js'
 import type { Credit, EntityKind, GameEntity, MediaKind } from '../../src/game/model.js'
@@ -9,6 +9,7 @@ interface PuzzleCatalog {
   getTrendingMovies(): Promise<CatalogEntity[]>
   getConnections(kind: EntityKind, id: string): Promise<CatalogEntity[]>
   getPuzzleConnections?(kind: EntityKind, id: string): Promise<CatalogEntity[]>
+  getValidationConnections?(kind: EntityKind, id: string): Promise<CatalogEntity[]>
 }
 
 interface PuzzleCandidate {
@@ -22,6 +23,7 @@ const SEED_ACTOR_LIMIT = 3
 const EXPANSION_BATCH_LIMIT = 2
 const MAX_EXPANSION_ROUNDS = 4
 const PUZZLE_TV_CAST_LIMIT = 10
+const MAX_VALIDATION_CONNECTIONS = 20
 
 const shuffled = <T>(items: T[]): T[] => {
   const result = [...items]
@@ -134,6 +136,18 @@ export class PuzzleService {
       credits.push({ movieId: media.id, actorId, mediaKind: media.kind })
     }
 
+    const addConnection = (entity: CatalogEntity, connection: CatalogEntity) => {
+      if (entity.kind === 'actor' && isMediaEntity(connection)) {
+        entities.set(entityKey(entity), entity)
+        entities.set(entityKey(connection), connection)
+        addCredit(connection, entity.id)
+      } else if (isMediaEntity(entity) && connection.kind === 'actor') {
+        entities.set(entityKey(entity), entity)
+        entities.set(entityKey(connection), connection)
+        addCredit(entity, connection.id)
+      }
+    }
+
     const expandMedia = async (mediaItems: CatalogEntity[]): Promise<CatalogEntity[]> => {
       const pending = mediaItems.filter(isMediaEntity)
         .filter((media) => !expandedMediaKeys.has(entityKey(media)))
@@ -206,24 +220,78 @@ export class PuzzleService {
       if (requestedDifficulty !== 'gold' && candidates[requestedDifficulty]) break
     }
 
-    const nodes = [...entities.values()]
-    const selected = chooseAvailableCandidate(candidates, requestedDifficulty)
+    let selected = chooseAvailableCandidate(candidates, requestedDifficulty)
     if (!selected) {
       throw new Error('TMDB did not provide enough connected credits to create a puzzle.')
     }
+
+    let shortestSteps = selected.steps
+    let validationStatus: Puzzle['validationStatus'] = 'sampled'
+    if (this.catalog.getValidationConnections) {
+      validationStatus = 'validated'
+      const expandedEntities = new Set<string>()
+      let validationCount = 0
+
+      const validateCandidate = async (candidate: PuzzleCandidate): Promise<number> => {
+        while (validationCount < MAX_VALIDATION_CONNECTIONS) {
+          const graph = buildGraph([...entities.values()].map(asGameEntity), credits)
+          const path = findShortestPath(graph, entityKey(candidate.start), entityKey(candidate.target))
+          if (!path) {
+            throw new Error('Could not validate a connected puzzle from the available credits.')
+          }
+          const nextEntity = path.entities
+            .map(({ id }) => entities.get(id))
+            .find((entity): entity is CatalogEntity =>
+              entity !== undefined && !expandedEntities.has(entityKey(entity)),
+            )
+          if (!nextEntity) return path.steps
+
+          const key = entityKey(nextEntity)
+          expandedEntities.add(key)
+          validationCount++
+          const connections = await this.catalog.getValidationConnections!(nextEntity.kind, nextEntity.id)
+          for (const connection of connections) addConnection(nextEntity, connection)
+        }
+
+        const graph = buildGraph([...entities.values()].map(asGameEntity), credits)
+        const path = findShortestPath(graph, entityKey(candidate.start), entityKey(candidate.target))
+        if (!path) {
+          throw new Error('Could not validate a connected puzzle from the available credits.')
+        }
+        return path.steps
+      }
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        shortestSteps = await validateCandidate(selected)
+        if (getDifficultyTier(shortestSteps)) break
+
+        const validatedCandidates = findCandidatesByDifficulty([...entities.values()], credits)
+        const replacement = chooseAvailableCandidate(validatedCandidates, requestedDifficulty)
+        if (!replacement
+          || (replacement.start.id === selected.start.id && replacement.start.kind === selected.start.kind
+            && replacement.target.id === selected.target.id && replacement.target.kind === selected.target.kind)) {
+          throw new Error('TMDB did not provide enough connected credits to create a puzzle.')
+        }
+        selected = replacement
+      }
+      if (!getDifficultyTier(shortestSteps)) {
+        throw new Error('TMDB did not provide enough connected credits to create a puzzle.')
+      }
+    }
+
     if (Math.random() < 0.5) [selected.start, selected.target] = [selected.target, selected.start]
 
     return {
       id: randomUUID(),
       source: 'random',
       creatorId: null,
-      validationStatus: 'sampled',
+      validationStatus,
       publicationStatus: 'unpublished',
       start: selected.start,
       target: selected.target,
-      shortestSteps: selected.steps,
+      shortestSteps,
       graph: {
-        nodes,
+        nodes: [...entities.values()],
         edges: credits,
       },
     }

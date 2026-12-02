@@ -244,9 +244,11 @@ describe('TmdbCatalog actor connections', () => {
     const catalog = new TmdbCatalog(tmdb)
 
     const cast = await catalog.getConnections('tv', '17')
+    const validationCast = await catalog.getValidationConnections('tv', '17')
 
     expect(cast).toHaveLength(25)
     expect(cast).toContainEqual(expect.objectContaining({ id: '25', name: 'Actor 25' }))
+    expect(validationCast).toHaveLength(25)
   })
 
   it('unions aggregate cast across seasons and merges each actor’s roles', async () => {
@@ -407,6 +409,117 @@ describe('TmdbCatalog actor connections', () => {
       '/tv/17',
       '/tv/17',
       '/tv/17/aggregate_credits',
+    ])
+  })
+
+  it('keeps bounded initial movie sampling but validates the full relevant cast', async () => {
+    const tmdb = new TmdbClient()
+    vi.spyOn(tmdb, 'get').mockImplementation(async <T>(path: string) => {
+      if (path === '/movie/17/credits') {
+        return {
+          cast: Array.from({ length: 25 }, (_, index) => ({
+            id: index + 1,
+            name: `Actor ${index + 1}`,
+            order: index,
+          })),
+        } as T
+      }
+      throw new Error(`Unexpected TMDB request: ${path}`)
+    })
+    const catalog = new TmdbCatalog(tmdb)
+
+    const initialCast = await catalog.getPuzzleConnections('movie', '17')
+    const validatedCast = await catalog.getValidationConnections('movie', '17')
+
+    expect(initialCast).toHaveLength(20)
+    expect(validatedCast).toHaveLength(25)
+    expect(validatedCast.at(-1)).toMatchObject({ id: '25', name: 'Actor 25' })
+  })
+
+  it('includes all actor acting credits during validation rather than the browse limit', async () => {
+    const tmdb = new TmdbClient()
+    vi.spyOn(tmdb, 'get').mockImplementation(async <T>(path: string) => {
+      if (path === '/person/42/combined_credits') {
+        return {
+          cast: Array.from({ length: 25 }, (_, index) => ({
+            id: index + 1,
+            media_type: 'movie' as const,
+            title: `Film ${index + 1}`,
+            popularity: 25 - index,
+          })),
+        } as T
+      }
+      throw new Error(`Unexpected TMDB request: ${path}`)
+    })
+    const catalog = new TmdbCatalog(tmdb)
+
+    const credits = await catalog.getValidationConnections('actor', '42')
+
+    expect(credits).toHaveLength(25)
+    expect(credits.at(-1)).toMatchObject({ id: '25', kind: 'movie' })
+  })
+
+  it('does not add Talk shows to validation connections or actor filmographies', async () => {
+    const tmdb = new TmdbClient()
+    const get = vi.spyOn(tmdb, 'get').mockImplementation(async <T>(path: string) => {
+      if (path === '/person/42/combined_credits') {
+        return {
+          cast: [
+            {
+              id: 17,
+              media_type: 'tv',
+              name: 'Talk Show',
+              genre_ids: [10767],
+            },
+            {
+              id: 18,
+              media_type: 'tv',
+              name: 'Drama',
+              genre_ids: [18],
+            },
+          ],
+        } as T
+      }
+      if (path === '/tv/17') return { genres: [{ id: 10767, name: 'Talk' }] } as T
+      throw new Error(`Unexpected TMDB request: ${path}`)
+    })
+    const catalog = new TmdbCatalog(tmdb)
+
+    const actorCredits = await catalog.getValidationConnections('actor', '42')
+    const talkCast = await catalog.getValidationConnections('tv', '17')
+
+    expect(actorCredits).toEqual([expect.objectContaining({ id: '18', kind: 'tv' })])
+    expect(talkCast).toEqual([])
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/person/42/combined_credits',
+      '/tv/17',
+    ])
+  })
+
+  it('checks missing TV genre metadata with targeted details and keeps non-Talk credits', async () => {
+    const tmdb = new TmdbClient()
+    const get = vi.spyOn(tmdb, 'get').mockImplementation(async <T>(path: string) => {
+      if (path === '/person/42/combined_credits') {
+        return {
+          cast: [
+            { id: 17, media_type: 'tv', name: 'Talk Show' },
+            { id: 18, media_type: 'tv', name: 'Drama' },
+          ],
+        } as T
+      }
+      if (path === '/tv/17') return { genres: [{ id: 10767, name: 'Talk' }] } as T
+      if (path === '/tv/18') return { genres: [{ id: 18, name: 'Drama' }] } as T
+      throw new Error(`Unexpected TMDB request: ${path}`)
+    })
+    const catalog = new TmdbCatalog(tmdb)
+
+    const credits = await catalog.getValidationConnections('actor', '42')
+
+    expect(credits).toEqual([expect.objectContaining({ id: '18', kind: 'tv' })])
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/person/42/combined_credits',
+      '/tv/17',
+      '/tv/18',
     ])
   })
 })
